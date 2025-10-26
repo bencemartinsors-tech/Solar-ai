@@ -1,22 +1,641 @@
-### AL ###
-#Template for AL projects for Dynamics 365 Business Central
-#launch.json folder
-.vscode/
-#Cache folder
-.alcache/
-#Symbols folder
-.alpackages/
-#Snapshots folder
-.snapshots/
-#Testing Output folder
-.output/
-#Extension App-file
-*.app
-#Rapid Application Development File
-rad.json
-#Translation Base-file
-*.g.xlf
-#License-file
-*.flf
-#Test results file
-TestResults.xml
+#!/usr/bin/env python3
+"""
+SOLAR AI — MVP 1.0 (FINAL FIX)
+Your bright, smart assistant that learns and shines with you.
+✅ Handles empty/corrupt config files
+✅ Works on Android (Pydroid 3), iOS, PC
+"""
+
+import os
+import json
+import datetime
+import uuid
+from typing import Dict, List, Optional, Any
+from dataclasses import dataclass, asdict
+from enum import Enum
+
+# ==============================
+# 1. CORE ENUMS & DATA MODELS
+# ==============================
+
+class ChatType(Enum):
+    FUN = "fun"
+    WORK = "work"
+    LEARNING = "learning"
+    PROJECT = "project"
+    GENERAL = "general"
+
+class PersonalityMode(Enum):
+    CASUAL = "casual"
+    SMART = "smart"
+    CREATIVE = "creative"
+    DEVELOPER = "developer"
+
+@dataclass
+class Message:
+    id: str
+    role: str  # 'user' or 'ai'
+    content: str
+    timestamp: str
+    attachments: List[str]
+
+@dataclass
+class ChatSession:
+    id: str
+    name: str
+    chat_type: str  # Now string, not Enum (for JSON)
+    created_at: str
+    updated_at: str
+    messages: List[Message]
+    context: Dict[str, Any]
+
+@dataclass
+class LanguageConfig:
+    supported_languages: List[str]
+    current_input_lang: str
+    current_output_lang: str
+    auto_detect: bool
+    voice_input_enabled: bool
+    voice_output_enabled: bool
+
+@dataclass
+class ThemeConfig:
+    mode: str  # 'light' or 'dark'
+    accent_color: str
+
+@dataclass
+class PrivacyConfig:
+    memory_enabled: bool
+    privacy_lock: bool
+    history_retention_days: int
+
+@dataclass
+class SolarAIConfig:
+    version: str
+    language: LanguageConfig
+    theme: ThemeConfig
+    privacy: PrivacyConfig
+    personality_mode: str  # Now string, not Enum
+    active_chat_id: Optional[str]
+
+# ==============================
+# 2. CONFIGURATION MANAGER (FIXED FOR CORRUPT FILES)
+# ==============================
+
+class ConfigManager:
+    CONFIG_FILE = "solar_ai_config.json"
+    
+    def __init__(self):
+        self.config = self._load_or_create_default()
+    
+    def _create_default_config(self) -> SolarAIConfig:
+        return SolarAIConfig(
+            version="MVP 1.0",
+            language=LanguageConfig(
+                supported_languages=[
+                    "English", "Hungarian", "Spanish", "French", "German",
+                    "Italian", "Portuguese", "Dutch", "Russian", "Japanese",
+                    "Korean", "Chinese", "Arabic", "Hindi", "Turkish",
+                    "Polish", "Swedish", "Danish", "Finnish", "Norwegian",
+                    "Czech", "Greek", "Romanian", "Bulgarian", "Ukrainian",
+                    "Thai", "Vietnamese", "Indonesian", "Malay", "Hebrew",
+                    "Persian", "Urdu", "Bengali", "Tamil", "Telugu",
+                    "Marathi", "Gujarati", "Kannada", "Malayalam", "Punjabi"
+                ],
+                current_input_lang="auto",
+                current_output_lang="English",
+                auto_detect=True,
+                voice_input_enabled=True,
+                voice_output_enabled=True
+            ),
+            theme=ThemeConfig(mode="light", accent_color="Solar Yellow"),
+            privacy=PrivacyConfig(memory_enabled=False, privacy_lock=False, history_retention_days=30),
+            personality_mode=PersonalityMode.SMART.value,  # Save as string
+            active_chat_id=None
+        )
+    
+    def _load_or_create_default(self) -> SolarAIConfig:
+        if os.path.exists(self.CONFIG_FILE):
+            try:
+                with open(self.CONFIG_FILE, 'r', encoding='utf-8') as f:
+                    content = f.read().strip()
+                    if not content:
+                        print("⚠️ Config file is empty. Creating default...")
+                        return self._create_default_config()
+                    data = json.loads(content)
+                lang = LanguageConfig(**data['language'])
+                theme = ThemeConfig(**data['theme'])
+                privacy = PrivacyConfig(**data['privacy'])
+                mode = data['personality_mode']
+                return SolarAIConfig(
+                    version=data['version'],
+                    language=lang,
+                    theme=theme,
+                    privacy=privacy,
+                    personality_mode=mode,
+                    active_chat_id=data.get('active_chat_id')
+                )
+            except (json.JSONDecodeError, KeyError, TypeError) as e:
+                print(f"⚠️ Config file corrupted: {e}. Creating default...")
+                return self._create_default_config()
+        else:
+            print("⚠️ Config file not found. Creating default...")
+            return self._create_default_config()
+    
+    def save_config(self, config: SolarAIConfig):
+        # Convert to dict, but ensure enums are strings
+        data = asdict(config)
+        try:
+            with open(self.CONFIG_FILE, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            print(f"✅ Config saved to {self.CONFIG_FILE}")
+        except Exception as e:
+            print(f"❌ Failed to save config: {e}")
+
+# ==============================
+# 3. CHAT SESSION MANAGER (FIXED)
+# ==============================
+
+class ChatSessionManager:
+    CHATS_DIR = "solar_chats"
+    
+    def __init__(self, config_manager: ConfigManager):
+        self.config_manager = config_manager
+        os.makedirs(self.CHATS_DIR, exist_ok=True)
+    
+    def create_chat(self, name: str = "New Chat", chat_type: str = "general") -> ChatSession:
+        chat_id = str(uuid.uuid4())
+        now = datetime.datetime.now().isoformat()
+        chat = ChatSession(
+            id=chat_id,
+            name=name,
+            chat_type=chat_type,
+            created_at=now,
+            updated_at=now,
+            messages=[],
+            context={}
+        )
+        self.save_chat(chat)
+        self.config_manager.config.active_chat_id = chat_id
+        self.config_manager.save_config(self.config_manager.config)
+        return chat
+    
+    def get_chat(self, chat_id: str) -> Optional[ChatSession]:
+        filepath = os.path.join(self.CHATS_DIR, f"{chat_id}.json")
+        if not os.path.exists(filepath):
+            return None
+        try:
+            with open(filepath, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+            messages = [Message(**msg) for msg in data['messages']]
+            return ChatSession(
+                id=data['id'],
+                name=data['name'],
+                chat_type=data['chat_type'],
+                created_at=data['created_at'],
+                updated_at=data['updated_at'],
+                messages=messages,
+                context=data.get('context', {})
+            )
+        except (json.JSONDecodeError, KeyError) as e:
+            print(f"⚠️ Chat file {chat_id} corrupted: {e}")
+            return None
+    
+    def save_chat(self, chat: ChatSession):
+        chat.updated_at = datetime.datetime.now().isoformat()
+        filepath = os.path.join(self.CHATS_DIR, f"{chat.id}.json")
+        data = asdict(chat)
+        try:
+            with open(filepath, 'w', encoding='utf-8') as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            print(f"❌ Failed to save chat {chat.id}: {e}")
+
+    def list_chats(self) -> List[Dict[str, str]]:
+        chats = []
+        for filename in os.listdir(self.CHATS_DIR):
+            if filename.endswith('.json'):
+                chat_id = filename[:-5]
+                chat = self.get_chat(chat_id)
+                if chat:
+                    chats.append({
+                        'id': chat.id,
+                        'name': chat.name,
+                        'type': chat.chat_type,
+                        'updated': chat.updated_at
+                    })
+        return sorted(chats, key=lambda x: x['updated'], reverse=True)
+    
+    def rename_chat(self, chat_id: str, new_name: str):
+        chat = self.get_chat(chat_id)
+        if chat:
+            chat.name = new_name
+            self.save_chat(chat)
+    
+    def export_chat(self, chat_id: str) -> str:
+        chat = self.get_chat(chat_id)
+        if not chat:
+            raise ValueError("Chat not found")
+        export_path = f"export_{chat_id}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
+        with open(export_path, 'w', encoding='utf-8') as f:
+            f.write(f"Solar AI Chat Export\n")
+            f.write(f"Name: {chat.name}\n")
+            f.write(f"Type: {chat.chat_type}\n")
+            f.write(f"Created: {chat.created_at}\n")
+            f.write("="*50 + "\n\n")
+            for msg in chat.messages:
+                role = "You" if msg.role == "user" else "Solar AI"
+                f.write(f"[{msg.timestamp}] {role}: {msg.content}\n")
+                if msg.attachments:
+                    f.write(f"  Attachments: {', '.join(msg.attachments)}\n")
+                f.write("\n")
+        return export_path
+
+# ==============================
+# 4. PERSONALITY & INTENT ENGINE
+# ==============================
+
+class PersonalityEngine:
+    MODE_PROMPTS = {
+        "casual": "Keep it friendly and relaxed. Use emojis if appropriate. 😊",
+        "smart": "Be clear, accurate, and insightful. Prioritize understanding.",
+        "creative": "Be imaginative, vivid, and original. Think outside the box! 🎨",
+        "developer": "Be technical, precise, and efficient. Include code when relevant. 💻"
+    }
+    
+    def get_prompt_prefix(self, mode: str) -> str:
+        return self.MODE_PROMPTS.get(mode, self.MODE_PROMPTS["smart"])
+
+class IntentClassifier:
+    def classify(self, text: str) -> str:
+        t = text.lower()
+        if any(kw in t for kw in ["story", "poem", "lyric", "script", "write a"]):
+            return "creative_writing"
+        elif any(kw in t for kw in ["code", "function", "debug", "program", "python", "html", "javascript"]):
+            return "code_generation"
+        elif any(kw in t for kw in ["explain", "what is", "how does", "why", "tell me"]):
+            return "knowledge_query"
+        elif "idea" in t and ("app" in t or "game" in t or "project" in t):
+            return "idea_builder"
+        elif "image" in t or "photo" in t or "picture" in t:
+            return "image_request"
+        else:
+            return "general"
+
+# ==============================
+# 5. MOCK AI CORE (SIMULATED RESPONSES)
+# ==============================
+
+class SolarCore:
+    def __init__(self, config_manager: ConfigManager):
+        self.config_manager = config_manager
+        self.personality_engine = PersonalityEngine()
+        self.intent_classifier = IntentClassifier()
+    
+    def generate_response(self, user_input: str, chat_type: str) -> str:
+        intent = self.intent_classifier.classify(user_input)
+        mode = self.config_manager.config.personality_mode
+        prefix = self.personality_engine.get_prompt_prefix(mode)
+        
+        responses = {
+            "creative_writing": self._creative_response,
+            "code_generation": self._code_response,
+            "knowledge_query": self._knowledge_response,
+            "idea_builder": self._idea_response,
+            "image_request": self._image_response,
+            "general": lambda: f"{prefix}\n\nI'm here to help you learn, create, and shine! Ask me anything. ☀️"
+        }
+        
+        response_func = responses.get(intent, responses["general"])
+        return response_func()
+    
+    def _creative_response(self) -> str:
+        return '✨ **Creative Mode**\n\n"Once upon a time, in a world powered by sunlight and smart ideas, an AI named Solar helped a curious mind change the world..."\n\n*(Full story generation in final version)*'
+    
+    def _code_response(self) -> str:
+        return '💻 **Developer Mode**\n\n```python\n# Solar AI generated this\ndef solar_greet():\n    return "Hello from Solar AI! ☀️"\n\nprint(solar_greet())\n```\n\n*(Supports Python, HTML, JS, and more)*'
+    
+    def _knowledge_response(self) -> str:
+        return '🧠 **Smart Mode**\n\nSolar AI breaks down complex topics into clear, bite-sized insights — from quantum physics to pop culture, all explained simply.\n\n*(Real-time knowledge base in full version)*'
+    
+    def _idea_response(self) -> str:
+        return '🚀 **Idea Builder**\n\n- **App Name**: SolarNotes\n- **Purpose**: AI journal that learns your mood\n- **Tech**: Python + React + Solar Core\n- **Unique**: Voice-to-insight with emoji sentiment\n\n*(Custom ideas on demand)*'
+    
+    def _image_response(self) -> str:
+        return '🖼️ **Image Support**\n\nI can describe images or generate art prompts! Example:\n\n*"A futuristic city powered by sunlight, with floating gardens and AI helpers — digital art, vibrant colors"*\n\n*(Image analysis & generation in full version)*'
+
+# ==============================
+# 6. FLASK WEB APP (WORKS ON MOBILE!)
+# ==============================
+
+def create_app():
+    app = Flask(__name__)
+    config_manager = ConfigManager()
+    chat_manager = ChatSessionManager(config_manager)
+    solar_core = SolarCore(config_manager)
+    
+    # ------------------------------
+    # HTML TEMPLATE (Embedded)
+    # ------------------------------
+    HTML_TEMPLATE = '''
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Solar AI — MVP 1.0</title>
+        <style>
+            :root { --bg: #fff; --text: #202124; --card: #f8f9fa; --border: #dadce0; --solar: #FFD700; }
+            body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; margin: 0; padding: 0; }
+            header { text-align: center; padding: 2rem 1rem; }
+            .logo { font-size: 3rem; margin-bottom: 0.5rem; }
+            h1 { font-size: 2.2rem; margin-bottom: 0.3rem; }
+            .tagline { color: #5f6368; margin-bottom: 1.5rem; }
+            .container { max-width: 800px; margin: 0 auto; padding: 0 1rem 2rem; }
+            .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.2rem; }
+            h2 { font-size: 1.4rem; margin-bottom: 1rem; display: flex; align-items: center; gap: 0.5rem; }
+            ul { padding-left: 1.5rem; }
+            li { margin-bottom: 0.4rem; }
+            .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-top: 1rem; }
+            .feat { background: white; border: 1px solid var(--border); border-radius: 10px; padding: 1rem; }
+            .feat h3 { color: #1a73e8; font-size: 1rem; margin-bottom: 0.5rem; }
+            .btn { background: var(--solar); border: none; padding: 0.6rem 1.2rem; border-radius: 6px; font-weight: 500; cursor: pointer; margin: 0.3rem; }
+            .btn:hover { opacity: 0.9; }
+            footer { text-align: center; padding: 1.5rem; color: #5f6368; font-size: 0.9rem; }
+            @media (max-width: 600px) { h1 { font-size: 1.8rem; } .logo { font-size: 2.5rem; } }
+        </style>
+    </head>
+    <body>
+        <header>
+            <div class="logo">☀️</div>
+            <h1>Solar AI</h1>
+            <p class="tagline">Your bright, smart assistant that learns and shines with you.</p>
+        </header>
+        <div class="container">
+            <div class="card">
+                <h2>✨ Core Features</h2>
+                <div class="grid">
+                    <div class="feat"><h3>💬 Chat</h3><p>Text, voice, images, memory</p></div>
+                    <div class="feat"><h3>🎨 Creative</h3><p>Stories, code, app ideas</p></div>
+                    <div class="feat"><h3>🧠 Knowledge</h3><p>Science, tech, art & more</p></div>
+                    <div class="feat"><h3>🚀 Learning</h3><p>Adapts to your style</p></div>
+                </div>
+            </div>
+            <div class="card">
+                <h2>⚙️ Smart Settings</h2>
+                <ul>
+                    <li><strong>Languages:</strong> 40+ (English, Hungarian, Spanish...)</li>
+                    <li><strong>Themes:</strong> Light ☀️ / Dark 🌙</li>
+                    <li><strong>Modes:</strong> Casual 😎, Smart 🧠, Creative 🎨, Dev 🤖</li>
+                    <li><strong>Privacy:</strong> Clear history, memory toggle, data lock</li>
+                </ul>
+            </div>
+            <div class="card">
+                <h2>➕ Chat Flexibility</h2>
+                <ul>
+                    <li>Start new chats anytime</li>
+                    <li>Create <strong>Project Chats</strong> (saves context)</li>
+                    <li>Switch between <em>Fun</em>, <em>Work</em>, or <em>Learning</em> types</li>
+                    <li>Rename chats & export logs</li>
+                </ul>
+            </div>
+            <div style="text-align:center; margin-top:1.5rem;">
+                <a href="/chat" class="btn">💬 Try Solar AI</a>
+                <a href="/settings" class="btn">⚙️ Settings</a>
+            </div>
+            <div style="text-align:center; margin-top:2rem; color:#5f6368; font-style:italic;">
+                “To make knowledge shine — fast, friendly, and full of light.”
+            </div>
+        </div>
+        <footer>
+            <p>Solar AI — MVP 1.0 • Built with Python & Flask • ☀️</p>
+        </footer>
+    </body>
+    </html>
+    '''
+    
+    CHAT_TEMPLATE = '''
+    <!DOCTYPE html>
+    <html>
+    <head>
+        <meta charset="utf-8">
+        <title>Solar AI Chat</title>
+        <style>
+            body { font-family: system-ui; max-width: 800px; margin: 0 auto; padding: 1rem; background: #f8f9fa; }
+            .chat-box { height: 70vh; overflow-y: auto; border: 1px solid #ddd; padding: 1rem; margin-bottom: 1rem; background: white; }
+            .msg { margin-bottom: 1rem; padding: 0.5rem; }
+            .user { background: #e3f2fd; border-radius: 10px; }
+            .ai { background: #f1f8e9; border-radius: 10px; }
+            input[type="text"] { width: 70%; padding: 0.6rem; }
+            button { padding: 0.6rem 1rem; background: #FFD700; border: none; cursor: pointer; }
+        </style>
+    </head>
+    <body>
+        <h2>☀️ Solar AI Chat</h2>
+        <div class="chat-box" id="chatBox">
+            {% for msg in messages %}
+                <div class="msg {{ 'user' if msg.role == 'user' else 'ai' }}">
+                    <strong>{{ 'You' if msg.role == 'user' else 'Solar AI' }}:</strong> {{ msg.content }}
+                </div>
+            {% endfor %}
+        </div>
+        <form method="POST">
+            <input type="text" name="user_input" placeholder="Ask Solar AI..." required>
+            <button type="submit">Send</button>
+        </form>
+        <br>
+        <a href="/">← Back to Home</a>
+    </body>
+    </html>
+    '''
+    
+    # ------------------------------
+    # ROUTES
+    # ------------------------------
+    @app.route('/')
+    def home():
+        return render_template_string(HTML_TEMPLATE)
+    
+    @app.route('/chat', methods=['GET', 'POST'])
+    def chat():
+        # Ensure active chat
+        if not config_manager.config.active_chat_id:
+            chat_session = chat_manager.create_chat()
+        else:
+            chat_session = chat_manager.get_chat(config_manager.config.active_chat_id)
+            if not chat_session:
+                chat_session = chat_manager.create_chat()
+        
+        if request.method == 'POST':
+            user_input = request.form['user_input']
+            # Add user message
+            user_msg = Message(
+                id=str(uuid.uuid4()),
+                role="user",
+                content=user_input,
+                timestamp=datetime.datetime.now().isoformat(),
+                attachments=[]
+            )
+            chat_session.messages.append(user_msg)
+            
+            # Generate AI response
+            ai_response = solar_core.generate_response(user_input, chat_session.chat_type)
+            ai_msg = Message(
+                id=str(uuid.uuid4()),
+                role="ai",
+                content=ai_response,
+                timestamp=datetime.datetime.now().isoformat(),
+                attachments=[]
+            )
+            chat_session.messages.append(ai_msg)
+            
+            # Save chat
+            chat_manager.save_chat(chat_session)
+            return render_template_string(CHAT_TEMPLATE, messages=chat_session.messages)
+        
+        return render_template_string(CHAT_TEMPLATE, messages=chat_session.messages)
+    
+    @app.route('/settings')
+    def settings():
+        cfg = config_manager.config
+        return jsonify({
+            "version": cfg.version,
+            "language": asdict(cfg.language),
+            "theme": asdict(cfg.theme),
+            "privacy": asdict(cfg.privacy),
+            "personality_mode": cfg.personality_mode,
+            "active_chat_id": cfg.active_chat_id
+        })
+    
+    @app.route('/api/new-chat', methods=['POST'])
+    def new_chat_api():
+        data = request.json
+        name = data.get('name', 'New Chat')
+        chat_type = data.get('type', 'general')
+        chat = chat_manager.create_chat(name, chat_type)
+        return jsonify({"chat_id": chat.id, "name": chat.name})
+    
+    @app.route('/api/export/<chat_id>')
+    def export_chat_api(chat_id):
+        try:
+            filepath = chat_manager.export_chat(chat_id)
+            return send_file(filepath, as_attachment=True)
+        except Exception as e:
+            return jsonify({"error": str(e)}), 404
+    
+    return app
+
+# ==============================
+# 7. MAIN ENTRY POINT (WITH ERROR HANDLING)
+# ==============================
+
+if __name__ == "__main__":
+    print("☀️ Starting Solar AI — MVP 1.0")
+    print("   Features: Chat, Creative Tools, Knowledge, Learning Mode")
+    print("   Settings: 40+ Languages, Themes, Personality Modes")
+    print("   Privacy: Memory Toggle, History Control")
+    print("\n🚀 Open http://localhost:5000 to begin!")
+    print("-" * 50)
+    
+    try:
+        from flask import Flask
+    except ImportError:
+        print("⚠️ Flask not installed. Run: pip install flask")
+        exit(1)
+    
+    try:
+        app = create_app()
+        app.run(host='127.0.0.1', port=5000, debug=True)
+    except Exception as e:
+        print(f"❌ Unexpected error: {e}")
+        print("Try deleting solar_ai_config.json and restarting.")
+        # app.py
+from flask import Flask, render_template, request, jsonify
+import json
+import os
+
+app = Flask(__name__)
+
+# Load Solar AI config (with fallback)
+CONFIG_PATH = os.path.join(os.path.dirname(__file__), 'solar_ai.json')
+try:
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+        SOLAR_CONFIG = json.load(f)
+except (FileNotFoundError, json.JSONDecodeError) as e:
+    print(f"⚠️ Config error: {e}. Using default config.")
+    SOLAR_CONFIG = {
+        "app": {
+            "name": "Solar AI",
+            "version": "MVP 1.0",
+            "tagline": "Your bright, smart assistant that learns and shines with you."
+        }
+    }
+
+@app.route('/')
+def home():
+    return render_template('index.html', config=SOLAR_CONFIG)
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    user_message = request.json.get('message', '').strip()
+    if not user_message:
+        return jsonify({"error": "No message provided"}), 400
+
+    # 🌞 MVP reply (replace later with real AI)
+    bot_reply = f"🌞 Solar AI heard: '{user_message}'. (MVP mode: AI logic not connected yet!)"
+
+    return jsonify({
+        "user": user_message,
+        "bot": bot_reply,
+        "mode": "Smart Mode"
+    })
+
+# ✅ This makes it work on Render, Heroku, etc.
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
+    # app.py
+from flask import Flask, render_template, request, jsonify
+import json
+import os
+
+app = Flask(__name__)
+
+# Load Solar AI config (with fallback)
+CONFIG_PATH = os.path.join(os.path.dirname(__file__), 'solar_ai.json')
+try:
+    with open(CONFIG_PATH, 'r', encoding='utf-8') as f:
+        SOLAR_CONFIG = json.load(f)
+except (FileNotFoundError, json.JSONDecodeError) as e:
+    print(f"⚠️ Config error: {e}. Using default config.")
+    SOLAR_CONFIG = {
+        "app": {
+            "name": "Solar AI",
+            "version": "MVP 1.0",
+            "tagline": "Your bright, smart assistant that learns and shines with you."
+        }
+    }
+
+@app.route('/')
+def home():
+    return render_template('index.html', config=SOLAR_CONFIG)
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    user_message = request.json.get('message', '').strip()
+    if not user_message:
+        return jsonify({"error": "No message provided"}), 400
+
+    # 🌞 MVP reply (replace later with real AI)
+    bot_reply = f"🌞 Solar AI heard: '{user_message}'. (MVP mode: AI logic not connected yet!)"
+
+    return jsonify({
+        "user": user_message,
+        "bot": bot_reply,
+        "mode": "Smart Mode"
+    })
+
+# ✅ This makes it work on Render, Heroku, etc.
+if __name__ == '__main__':
+    port = int(os.environ.get('PORT', 5000))
+    app.run(host='0.0.0.0', port=port, debug=False)
